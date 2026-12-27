@@ -47,7 +47,14 @@ public static class DisplayController
             dm.dmPositionX = RightEdgeOfAttachedDisplays(except: deviceName);
             dm.dmPositionY = 0;
         }
-        Apply(deviceName, ref dm);
+        try { Apply(deviceName, ref dm); }
+        catch (InvalidOperationException) when (!attached)
+        {
+            // With "PC screen only" (Win+P) Windows refuses to add a monitor: switch to "Extend" and try once more.
+            SetDisplayConfig(0, IntPtr.Zero, 0, IntPtr.Zero, SDC_APPLY | SDC_TOPOLOGY_EXTEND);
+            Thread.Sleep(1500);
+            Apply(deviceName, ref dm);
+        }
     }
 
     /// <summary>Stacca lo schermo dal desktop: le finestre che c'erano tornano sugli altri schermi.</summary>

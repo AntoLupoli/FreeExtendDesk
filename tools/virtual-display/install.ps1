@@ -1,7 +1,7 @@
 # Installs the Virtual Display Driver (the video driver only) with devcon, without VDD Control, and writes its configuration.
 # Usage (PowerShell as administrator):
 #   powershell -ExecutionPolicy Bypass -File .\tools\virtual-display\install.ps1
-#   ... -Gpu "NVIDIA GeForce RTX 3050 Laptop GPU"   graphics card that hosts the virtual monitor (the same as the encoder); usually chosen automatically
+#   ... -Gpu "NVIDIA GeForce RTX 3050 Laptop GPU"   graphics card that hosts the virtual monitor (the same as the encoder); default: the one driving the main screen
 #   ... -ExtraModes 1920x1080,2560x1440             extra resolutions for your tablet (the driver offers three by default, all 16:10)
 #   ... -ConfigOnly [-OutFile file.xml]             only writes the configuration, without installing (no administrator needed)
 #
@@ -29,22 +29,49 @@ function Get-GraphicsAdapters {
         ForEach-Object { $_.Name } | Select-Object -Unique)
 }
 
-function Select-Gpu([string]$wanted, [string[]]$adapters, [bool]$interactive) {
+function Get-PrimaryAdapterName {
+    if (-not ('FxPrimaryDisplay' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class FxPrimaryDisplay {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct DisplayDevice {
+        public int cb;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string DeviceName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceString;
+        public int StateFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceID;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceKey;
+    }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern bool EnumDisplayDevices(string device, uint index, ref DisplayDevice info, uint flags);
+    public static string AdapterName() {
+        for (uint i = 0; ; i++) {
+            DisplayDevice d = new DisplayDevice();
+            d.cb = Marshal.SizeOf(typeof(DisplayDevice));
+            if (!EnumDisplayDevices(null, i, ref d, 0)) return null;
+            if ((d.StateFlags & 4) != 0) return d.DeviceString;    // DISPLAY_DEVICE_PRIMARY_DEVICE
+        }
+    }
+}
+'@
+    }
+    [FxPrimaryDisplay]::AdapterName()
+}
+
+# The default is the card that drives the main screen. With the virtual monitor on another card (for example the NVIDIA card of a laptop),
+# Windows has to copy every frame between the two: on battery that card is power limited and the tablet drops to a few frames per second.
+function Select-Gpu([string]$wanted, [string[]]$adapters) {
     if ($wanted) { return $wanted }
     if ($adapters.Count -eq 0) { throw 'No graphics card found: name the one to use with -Gpu "name".' }
-    if ($adapters.Count -eq 1) { return $adapters[0] }
-    $nvidia = @($adapters | Where-Object { $_ -match 'NVIDIA' })
-    if ($nvidia.Count -ge 1) { return $nvidia[0] }          # NVENC is the fastest encoder tested; see the README (laptops with two cards)
-    if (-not $interactive) { return $adapters[0] }
-    Write-Host 'Several graphics cards: which one should run the virtual monitor (and the encoding)?'
-    for ($i = 0; $i -lt $adapters.Count; $i++) { Write-Host ("  {0}) {1}" -f ($i + 1), $adapters[$i]) }
-    $n = [int](Read-Host 'Number')
-    if ($n -lt 1 -or $n -gt $adapters.Count) { throw 'Invalid choice.' }
-    return $adapters[$n - 1]
+    $primary = Get-PrimaryAdapterName
+    if ($primary -and ($adapters -contains $primary)) { return $primary }
+    return $adapters[0]
 }
 
 $adapters = Get-GraphicsAdapters
-$gpuName = Select-Gpu $Gpu $adapters (-not $ConfigOnly)
+$gpuName = Select-Gpu $Gpu $adapters
 Write-Host "Graphics card for the virtual monitor: $gpuName"
 
 # --- configuration ------------------------------------------------------------------------------
@@ -91,9 +118,24 @@ Write-Host '2) Configuration in C:\VirtualDisplayDriver ...'
 New-Item -ItemType Directory -Force 'C:\VirtualDisplayDriver' | Out-Null
 $xml.Save('C:\VirtualDisplayDriver\vdd_settings.xml')
 
-Write-Host '3) Installing the Root\MttVDD device ...'
-& $devcon install $inf 'Root\MttVDD'
-if ($LASTEXITCODE -ne 0) { throw "devcon returned code $LASTEXITCODE (see the message above)" }
+# devcon install always creates a NEW device: running this script twice would give two virtual monitors that fight over the output.
+$existing = @(Get-PnpDevice -Class Display -ErrorAction SilentlyContinue | Where-Object {
+    $_.InstanceId -like 'ROOT\DISPLAY\*' -and
+    ((Get-PnpDeviceProperty -InstanceId $_.InstanceId -KeyName DEVPKEY_Device_HardwareIds -ErrorAction SilentlyContinue).Data -contains 'Root\MttVDD')
+})
+if ($existing.Count -gt 0) {
+    Write-Host "3) The Root\MttVDD device is already installed ($($existing[0].InstanceId)): not installing a second one."
+    if ($existing.Count -gt 1) {
+        Write-Host "   WARNING: $($existing.Count) copies found. Remove the extra ones (administrator): pnputil /remove-device `"$($existing[1].InstanceId)`""
+    }
+    # The installed device reads the new configuration only when reloaded.
+    try { & (Join-Path $PSScriptRoot 'vdd-pipe.ps1') -Command 'RELOAD_DRIVER' | Out-Null }
+    catch { Write-Host "   Could not reload the driver ($($_.Exception.Message)): restart the PC to apply the configuration." }
+} else {
+    Write-Host '3) Installing the Root\MttVDD device ...'
+    & $devcon install $inf 'Root\MttVDD'
+    if ($LASTEXITCODE -ne 0) { throw "devcon returned code $LASTEXITCODE (see the message above)" }
+}
 
 Write-Host '4) Result:'
 Start-Sleep -Seconds 3

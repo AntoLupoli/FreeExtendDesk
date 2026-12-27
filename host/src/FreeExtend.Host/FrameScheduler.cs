@@ -45,6 +45,12 @@ public sealed class FrameScheduler
         Dirty = false;
     }
 
+    /// <summary>
+    /// Vero se c'e un frame catturato e non ancora codificato e l'encoder puo prenderlo ora. Senza, con un desktop piu veloce dell'encoder
+    /// (120 Hz contro circa 10 ms per frame) un frame su due andrebbe perso: a 90 fps ne arriverebbero 60.
+    /// </summary>
+    public bool ShouldSendUnsent(bool connected, bool encoderWants) => connected && encoderWants && _hasCapture && Dirty;
+
     /// <summary>Vero se conviene ricodificare ora l'ultima immagine: tablet connesso, encoder con uno slot libero, qualcosa da mandare e desktop fermo.</summary>
     public bool ShouldReencodeLast(long nowMs, bool connected, bool encoderWants) =>
         connected && encoderWants && _hasCapture && (Dirty || PendingKeyframe) && nowMs - _lastCaptureMs >= IdleMs;

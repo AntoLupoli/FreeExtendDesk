@@ -16,6 +16,8 @@ internal sealed class MainForm : Form
     private readonly FlowLayoutPanel _rows = new() { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Margin = new Padding(0) };
     private readonly Button _start = new() { Size = new Size(436, 44), Font = new Font(SystemFonts.MessageBoxFont!, FontStyle.Bold), Margin = new Padding(0, 8, 0, 8) };
     private readonly Label _status = new() { AutoSize = true, MaximumSize = new Size(436, 0), Margin = new Padding(0, 0, 0, 8) };
+    private readonly ComboBox _fpsBox = new() { Name = "FrameRate", AccessibleName = "Frame rate", DropDownStyle = ComboBoxStyle.DropDownList, Width = 90 };
+    private readonly FrameRateSetting _fpsSetting = new(FrameRateSetting.DefaultPath);
     private readonly Button _settings = new() { Text = "Settings", AutoSize = true, Anchor = AnchorStyles.Right };
     private readonly ToolTip _tip = new();
     private readonly System.Windows.Forms.Timer _poll = new() { Interval = 3000 };
@@ -40,6 +42,20 @@ internal sealed class MainForm : Form
 
         var layout = new TableLayoutPanel { ColumnCount = 1, AutoSize = true, Dock = DockStyle.Fill, Padding = new Padding(12) };
         layout.Controls.Add(_rows);
+
+        foreach (int choice in FrameRateSetting.Choices) _fpsBox.Items.Add(choice);
+        _fpsBox.SelectedItem = _fpsSetting.Load();
+        _fpsBox.SelectedIndexChanged += (_, _) =>
+        {
+            try { _fpsSetting.Save((int)_fpsBox.SelectedItem!); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _status.Text = "Could not save the frame rate: " + ex.Message; }
+        };
+        var fpsRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 4, 0, 0) };
+        fpsRow.Controls.Add(new Label { Text = "Frame rate (fps)", AutoSize = true, Margin = new Padding(0, 6, 8, 0) });
+        fpsRow.Controls.Add(_fpsBox);
+        _tip.SetToolTip(_fpsBox, "90 fps: on AMD and Intel graphics the picture is 1920x1200");
+        layout.Controls.Add(fpsRow);
+
         layout.Controls.Add(_start);
         layout.Controls.Add(_status);
         layout.Controls.Add(_settings);
@@ -149,6 +165,7 @@ internal sealed class MainForm : Form
         _start.Enabled = !_busy && !_stopping && (_streaming || why == null);
         _tip.SetToolTip(_start, _streaming ? "" : why ?? "");
         _settings.Enabled = !_busy;
+        _fpsBox.Enabled = !_busy && !_streaming;                 // the host reads it at start
     }
 
     private void SetBusy(bool busy, string? message = null)
@@ -185,7 +202,7 @@ internal sealed class MainForm : Form
 
     private void StartStreaming()
     {
-        var session = new StreamSession(_paths.HostExe);
+        var session = new StreamSession(_paths.HostExe, (int)_fpsBox.SelectedItem!);
         session.Status += s => Post(() => OnHostStatus(s));
         session.Exited += (code, err) => Post(() => OnHostExited(session, code, err));
         try { session.Start(); }
@@ -249,10 +266,8 @@ internal sealed class MainForm : Form
                 case RequirementId.Driver:
                 {
                     _status.Text = "Installing the driver (Windows will ask for permission)...";
-                    // Always name the GPU: without it install.ps1 may wait for a keyboard answer in its hidden window.
-                    string gpu = _snapshot?.Gpus.FirstOrDefault(g => g.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase)) ?? _snapshot?.Gpus.FirstOrDefault() ?? "";
-                    var args = gpu.Length > 0 ? new[] { "-Gpu", gpu } : Array.Empty<string>();
-                    Report(await ScriptRunner.RunAsync(_paths.InstallDriverScript, elevated: true, args), "Driver installation");
+                    // install.ps1 picks the card that drives the main screen by itself and never asks a question.
+                    Report(await ScriptRunner.RunAsync(_paths.InstallDriverScript, elevated: true), "Driver installation");
                     break;
                 }
                 case RequirementId.TabletApp:
@@ -260,7 +275,8 @@ internal sealed class MainForm : Form
                     Report(await ScriptRunner.RunAsync(_paths.InstallAppScript, elevated: false), "App installation");
                     break;
                 case RequirementId.GpuPreference:
-                    new GpuPreference().SetHighPerformance(_paths.HostExe);
+                    if (_snapshot?.GpuPreferenceNeeded == false) new GpuPreference().Remove(_paths.HostExe);
+                    else new GpuPreference().SetHighPerformance(_paths.HostExe);
                     break;
             }
         }
@@ -305,6 +321,7 @@ internal sealed class MainForm : Form
             await RefreshAllAsync("Uninstall cancelled: nothing was removed.");
             return;
         }
+        try { _fpsSetting.Delete(); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
 
         string Line(string name, bool? ok) => ok switch { true => $"  ✔ {name}", false => $"  ✘ {name}: not removed", null => $"  - {name}: skipped (tablet not connected)" };
         string summary = "Uninstall finished:\n" +

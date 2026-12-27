@@ -13,7 +13,11 @@ internal sealed class StreamSession : IDisposable
     private Process? _process;
     private volatile string? _lastError;
 
-    public StreamSession(string hostExe) => _hostExe = hostExe;
+    private readonly int _fps;
+
+    public StreamSession(string hostExe, int fps = FrameRateSetting.Default) => (_hostExe, _fps) = (hostExe, fps);
+
+    public static string BuildArguments(int fps) => $"stream --status --stop-on-stdin --fps {fps}";
 
     public event Action<HostStatus>? Status;
     public event Action<string>? Log;
@@ -32,7 +36,7 @@ internal sealed class StreamSession : IDisposable
     {
         if (IsRunning) throw new InvalidOperationException("Already streaming.");
         _lastError = null;
-        var psi = new ProcessStartInfo(_hostExe, "stream --status --stop-on-stdin")
+        var psi = new ProcessStartInfo(_hostExe, BuildArguments(_fps))
         {
             UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,

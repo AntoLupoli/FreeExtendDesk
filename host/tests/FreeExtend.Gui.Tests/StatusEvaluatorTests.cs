@@ -63,6 +63,26 @@ public class StatusEvaluatorTests
     }
 
     [Fact]
+    public void Monitor_on_the_integrated_card_does_not_want_the_preference()
+    {
+        var s = Good() with { Gpus = TwoGpus, GpuPreferenceSet = false, GpuPreferenceNeeded = false };
+        var fine = Row(s, RequirementId.GpuPreference);
+        Assert.Equal(CheckState.Ok, fine.State);
+        Assert.Null(fine.ActionLabel);
+        Assert.Null(StatusEvaluator.WhyCannotStart(s));
+    }
+
+    [Fact]
+    public void Preference_left_on_with_monitor_on_the_integrated_card_blocks_and_offers_remove()
+    {
+        var s = Good() with { Gpus = TwoGpus, GpuPreferenceSet = true, GpuPreferenceNeeded = false };
+        var bad = Row(s, RequirementId.GpuPreference);
+        Assert.Equal(CheckState.Warning, bad.State);
+        Assert.Equal("Remove", bad.ActionLabel);
+        Assert.Contains("black", StatusEvaluator.WhyCannotStart(s));
+    }
+
+    [Fact]
     public void Tablet_row_variants()
     {
         Assert.Contains("adb not found", Row(Good() with { Tablet = TabletState.NoAdb }, RequirementId.Tablet).Text);

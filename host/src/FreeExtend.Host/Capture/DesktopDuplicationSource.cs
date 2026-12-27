@@ -22,6 +22,7 @@ public sealed class DesktopDuplicationSource : IFrameSource
     private IDXGIOutputDuplication? _duplication;
     private ID3D11Texture2D? _copy;
     private long _lastRecreateAttemptTicks;
+    private string? _lastDuplicationError;
 
     public ID3D11Device Device => _device;
     /// <summary>La GPU e stata persa (device removed/reset): questa sorgente non puo piu funzionare e va ricostruita da capo.</summary>
@@ -114,6 +115,11 @@ public sealed class DesktopDuplicationSource : IFrameSource
         }
         catch (Exception ex) when (ex is SharpGen.Runtime.SharpGenException or InvalidOperationException)
         {
+            if (_lastDuplicationError != ex.Message)
+            {
+                _lastDuplicationError = ex.Message;
+                Console.Error.WriteLine($"Capture: cannot duplicate {_outputDeviceName}: {ex.Message}");
+            }
             return false;
         }
 
@@ -164,9 +170,10 @@ public sealed class DesktopDuplicationSource : IFrameSource
 
         // Interrogazione con timeout 0 + Sleep(1) invece di un'unica attesa lunga: una AcquireNextFrame in attesa tiene bloccato
         // il device D3D11 condiviso con l'encoder (misurato: l'encoder scendeva da 60 a ~10 fps con la cattura in parallelo).
-        long deadline = Environment.TickCount64 + timeoutMs;
+        // Scadenza con l'orologio preciso: TickCount64 avanza a scatti di 15,6 ms e un'attesa di 1 ms ne durerebbe 15.
+        long deadlineUs = CaptureClock.NowUs() + timeoutMs * 1000L;
         var hr = _duplication!.AcquireNextFrame(0, out OutduplFrameInfo info, out IDXGIResource? resource);
-        while (hr.Failure && hr.Code == Vortice.DXGI.ResultCode.WaitTimeout.Code && Environment.TickCount64 < deadline)
+        while (hr.Failure && hr.Code == Vortice.DXGI.ResultCode.WaitTimeout.Code && CaptureClock.NowUs() < deadlineUs)
         {
             resource?.Dispose();
             Thread.Sleep(1);

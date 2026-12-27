@@ -44,7 +44,7 @@ public sealed class MfH264Encoder : IVideoEncoder
 
     private int _needInput;
     private int _poolIndex;
-    private long _lastAcceptedUs = long.MinValue / 2;
+    private readonly FrameRateLimiter _limiter;
     private volatile bool _stopping;
     private byte[] _parameterSets = Array.Empty<byte>();
 
@@ -83,6 +83,7 @@ public sealed class MfH264Encoder : IVideoEncoder
         _config = config;
         _context = device.ImmediateContext;
         _frameIntervalUs = 1_000_000L / config.Fps;
+        _limiter = new FrameRateLimiter(config.Fps);
 
         // MF e il video processor usano il device da piu thread.
         using (var mt = device.QueryInterface<ID3D11Multithread>()) mt.SetMultithreadProtected(true);
@@ -272,11 +273,12 @@ public sealed class MfH264Encoder : IVideoEncoder
     }
 
     public bool WantsFrame() =>
-        CaptureClock.NowUs() - _lastAcceptedUs >= _frameIntervalUs * 9 / 10 && Volatile.Read(ref _needInput) > 0;
+        _limiter.IsDue(CaptureClock.NowUs()) && Volatile.Read(ref _needInput) > 0;
 
     public bool Encode(CapturedFrame frame, bool forceKeyframe)
     {
-        if (frame.CaptureUs - _lastAcceptedUs < _frameIntervalUs * 9 / 10)
+        long nowUs = CaptureClock.NowUs();                          // il limite riguarda quando si invia, non quando si e catturato
+        if (!_limiter.IsDue(nowUs))
         {
             Interlocked.Increment(ref _skippedForRate);
             return false;
@@ -321,7 +323,7 @@ public sealed class MfH264Encoder : IVideoEncoder
             lock (_timingLock) _prepareUsSum += inputUs - frame.CaptureUs;
             Interlocked.Decrement(ref _needInput);
         }
-        _lastAcceptedUs = frame.CaptureUs;
+        _limiter.Accept(nowUs);
         return true;
     }
 

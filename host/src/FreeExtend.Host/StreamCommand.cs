@@ -27,11 +27,12 @@ internal static class StreamCommand
         public DesktopDuplicationSource Source { get; }
         public MfH264Encoder Encoder { get; }
 
-        public Pipeline(OutputInfo output, DisplayMode mode, int kbps, Action<EncodedPacket> onPacket)
+        public Pipeline(OutputInfo output, DisplayMode mode, int fps, int kbps, Action<EncodedPacket> onPacket)
         {
             Mode = mode;
             Source = new DesktopDuplicationSource(output.DeviceName);
-            try { Encoder = new MfH264Encoder(Source.Device, new EncoderConfig(Source.Width, Source.Height, mode.RefreshHz, kbps)); }
+            int encodeFps = FrameRatePlan.EncodeFps(fps, mode.RefreshHz);
+            try { Encoder = new MfH264Encoder(Source.Device, new EncoderConfig(Source.Width, Source.Height, encodeFps, kbps)); }
             catch { Source.Dispose(); throw; }                // se l'encoder non parte la cattura non deve restare aperta
             Encoder.PacketReady += onPacket;
         }
@@ -74,9 +75,19 @@ internal static class StreamCommand
         var supported = DriverModes.ReadInstalled();
         string virtualName = VirtualOutputFinder.Find()!;
         string? exePath = Environment.ProcessPath;
-        if (exePath != null && !new GpuPreference().IsHighPerformance(exePath))
+        string? virtualGpu = DriverModes.ReadInstalledGpu();
+        bool preferenceSet = exePath != null && new GpuPreference().IsHighPerformance(exePath);
+        if (preferenceSet && !GpuPreference.IsNeededFor(virtualGpu))
+        {
+            Console.Error.WriteLine($"ERROR: 'High performance' is set for this program but the virtual monitor is on '{virtualGpu}': " +
+                $"no frames would be captured. Run \"{exePath}\" setup-gpu and start again.");
+            return 4;
+        }
+        if (!preferenceSet && virtualGpu != null && GpuPreference.IsNeededFor(virtualGpu))
             Console.Error.WriteLine($"Warning: the graphics preference 'High performance' is not set for this executable ({exePath}). " +
                 $"On a laptop with two graphics cards the NVIDIA encoder may not start: if the pipeline does not start, run \"{exePath}\" setup-gpu.");
+        if (PendingRestart.Check())
+            Console.Error.WriteLine("Warning: Windows is waiting for a restart. If the tablet stays black, restart the PC.");
         // Un monitor rimasto attaccato da una chiusura anomala non deve restare su un desktop dove nessuno lo vede.
         if (!keepDisplay && !noCleanup)
         {
@@ -126,8 +137,8 @@ internal static class StreamCommand
         // driver va bene lancia: il server chiude quel client e resta in ascolto (ClientError).
         byte[] OnHello((ushort W, ushort H, ushort Hz) hello)
         {
-            var requested = new DisplayMode(hello.W, hello.H, Math.Min((int)hello.Hz, fps));
-            var mode = ModeSelector.Choose(requested, supported);
+            var requested = new DisplayMode(hello.W, hello.H, FrameRatePlan.DisplayHz(fps, hello.Hz));
+            var mode = ModeSelector.Choose(requested, supported, FrameRatePlan.MaxPixels(requested.RefreshHz, virtualGpu));
             lock (gate) pendingMode = mode;
             chosenMode = mode;                                  // what the controlling program should show (not what the tablet asked for)
             byte[] paramSets;
@@ -185,7 +196,8 @@ internal static class StreamCommand
         CapturedFrame? lastFrame = null;
         long startTick = Environment.TickCount64, lastReport = startTick, lastPing = startTick;
         long disconnectedSince = startTick;                       // dall'ultima volta che c'era un tablet (o dall'avvio)
-        long prevBytes = 0, prevDropped = 0;
+        long prevBytes = 0;
+        bool waitingForEncoder = false;
         int exitCode = 0, pipelineFailures = 0;
         const int MaxPipelineFailures = 3;
         bool gpuLossSimulated = false;
@@ -198,6 +210,7 @@ internal static class StreamCommand
             var old = pipeline;
             pipeline = null;
             lastFrame = null;
+            waitingForEncoder = false;
             sched.Reset();
             try { old?.Dispose(); } catch (Exception ex) { Console.Error.WriteLine($"  closing the pipeline: {ex.Message}"); }
         }
@@ -219,7 +232,7 @@ internal static class StreamCommand
                         try
                         {
                             var output = display.EnsureAsync(mode, cts.Token).GetAwaiter().GetResult();
-                            pipeline = new Pipeline(output, mode, kbps, OnPacket);
+                            pipeline = new Pipeline(output, mode, fps, kbps, OnPacket);
                             Console.WriteLine($"Pipeline ready: {output.DeviceName} {pipeline.Source.Width}x{pipeline.Source.Height}, encoder {pipeline.Encoder.EncoderName}");
                             sched.Reset();                     // la texture dell'ultima cattura apparteneva alla pipeline vecchia
                         }
@@ -296,11 +309,23 @@ internal static class StreamCommand
                 {
                     // Si copia SEMPRE il frame consegnato da Windows (una copia GPU): solo la codifica e limitata. Un frame non copiato
                     // non viene riconsegnato, e se era l'ultimo cambiamento il tablet resterebbe sull'immagine vecchia a desktop fermo.
-                    if (pl.Source.TryAcquireFrame(20, out var frame))
+                    // Con un frame in attesa dell'encoder si torna subito a controllare se si e liberato.
+                    if (pl.Source.TryAcquireFrame(connected && waitingForEncoder ? 1 : 20, out var frame))
                     {
+                        if (waitingForEncoder) stats.OnDropped();      // il precedente aspettava l'encoder e non e mai partito
+                        waitingForEncoder = false;
                         lastFrame = frame;
                         sched.OnCaptured(Environment.TickCount64);
+                        long busyBefore = pl.Encoder.DroppedBusy;
                         if (connected && pl.Encoder.Encode(frame, sched.PendingKeyframe)) sched.OnEncoded();
+                        else waitingForEncoder = pl.Encoder.DroppedBusy > busyBefore;
+                    }
+                    else if (waitingForEncoder && lastFrame is { } unsent   // solo se l'encoder era occupato: i frame di troppo restano scartati
+                             && sched.ShouldSendUnsent(connected, pl.Encoder.WantsFrame())
+                             && pl.Encoder.Encode(unsent, sched.PendingKeyframe))
+                    {
+                        sched.OnEncoded();
+                        waitingForEncoder = false;
                     }
                     else if (lastFrame is { } last
                              && sched.ShouldReencodeLast(Environment.TickCount64, connected, pl.Encoder.WantsFrame())
@@ -325,9 +350,6 @@ internal static class StreamCommand
                 }
                 if (now - lastReport >= 1000)
                 {
-                    long dropped = pl.Encoder.DroppedBusy;
-                    for (long d = prevDropped; d < dropped; d++) stats.OnDropped();
-                    prevDropped = dropped;
                     long by = Interlocked.Read(ref bytesOut);
                     var s = stats.Snapshot();
                     double mbit = (by - prevBytes) * 8 / 1e6;

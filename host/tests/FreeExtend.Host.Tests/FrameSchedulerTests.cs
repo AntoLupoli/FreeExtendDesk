@@ -20,6 +20,20 @@ public class FrameSchedulerTests
     }
 
     [Fact]
+    public void A_frame_the_encoder_could_not_take_goes_out_as_soon_as_it_is_free()
+    {
+        // A 120 Hz desktop with a 10 ms encoder: waiting for the desktop to go still would lose every other frame.
+        var s = new FrameScheduler();
+        s.OnCaptured(1000);
+
+        Assert.False(s.ShouldSendUnsent(connected: true, encoderWants: false));
+        Assert.False(s.ShouldSendUnsent(connected: false, encoderWants: true));
+        Assert.True(s.ShouldSendUnsent(connected: true, encoderWants: true));
+        s.OnEncoded();
+        Assert.False(s.ShouldSendUnsent(connected: true, encoderWants: true));
+    }
+
+    [Fact]
     public void A_frame_that_was_encoded_needs_no_re_encode()
     {
         var s = new FrameScheduler();

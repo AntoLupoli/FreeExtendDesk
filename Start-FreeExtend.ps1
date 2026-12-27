@@ -18,16 +18,16 @@ if (-not (Test-Path $exe)) {
     if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
 }
 
-# Laptop with two graphics cards: the NVIDIA encoder only activates if Windows runs the program on the NVIDIA card ("High performance"
-# for this executable). We ask before writing that preference (only for this executable).
+# Laptop with two graphics cards: the Windows "High performance" preference for this executable must match the card of the virtual
+# monitor (needed for NVIDIA; with any other card it must be off, or the tablet stays black). We ask before changing it.
 $gpuCount = @(Get-CimInstance Win32_VideoController |
     Where-Object { $_.Name -and $_.Name -notmatch 'Microsoft Basic|Remote|Virtual Display|Parsec|Meta Virtual|Mirage' }).Count
 if ($gpuCount -ge 2) {
     & $exe gpu-status | Out-Null
     if ($LASTEXITCODE -ne 0) {
-        Write-Host "This PC has $gpuCount graphics cards and 'High performance' is not set for this executable."
-        $answer = if ($Yes) { 'y' } else { Read-Host "Set it only for `"$exe`" (same as Settings > System > Display > Graphics)? [Y/n]" }
-        if ($answer -match '^[nN]') { Write-Host "OK. If the pipeline does not start, run: & `"$exe`" setup-gpu" }
+        Write-Host "The graphics preference for this program does not match the virtual monitor's card."
+        $answer = if ($Yes) { 'y' } else { Read-Host "Fix it, only for `"$exe`" (same as Settings > System > Display > Graphics)? [Y/n]" }
+        if ($answer -match '^[nN]') { Write-Host "OK. If the tablet stays black, run: & `"$exe`" setup-gpu" }
         else { & $exe setup-gpu }
     }
 }

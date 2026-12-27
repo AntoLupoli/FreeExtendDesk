@@ -9,23 +9,21 @@ carries it, and the app on the tablet decodes and shows it full screen. Measured
 ## Set up
 
 1. **Tablet:** turn on Developer options and **USB debugging**, plug it in with a USB-C *data* cable, accept the prompt.
-2. **PC:** install the [.NET 8 SDK](https://dotnet.microsoft.com/download), a JDK 17 and Android Studio (for `adb`). Then:
+2. **PC:** get the project (`git clone https://github.com/AntoLupoli/FreeExtendDesk.git`, or download the zip) and double-click **`Setup.cmd`**.
 
-```powershell
-git clone https://github.com/AntoLupoli/FreeExtendDesk.git
-cd FreeExtendDesk
-powershell -ExecutionPolicy Bypass -File .\tools\virtual-display\install.ps1     # once, as administrator: installs the virtual monitor
-powershell -NoProfile -File .\Start-FreeExtend-Gui.ps1                           # opens the control window
-```
+`Setup.cmd` installs what is missing (.NET 8 SDK, `adb`, the virtual monitor driver and, to build the tablet app, a JDK 17 and the Android SDK), installs the
+app on the tablet and opens the control window. You only confirm the prompts (administrator permission, license terms). It is safe to run again.
 
-In the window press **Start streaming**, open the FreeExtend app on the tablet, and drag windows to the right. Anything missing (driver, app on the tablet) has an **Install** button.
-Prefer a terminal? `.\Start-FreeExtend.ps1` does the same; Ctrl+C stops it.
+In the window choose the **frame rate** (30, 60 or 90 fps), press **Start streaming**, and drag windows to the right.
+Later, open the window with `powershell -NoProfile -ExecutionPolicy Bypass -File .\Start-FreeExtend-Gui.ps1` (add `-Rebuild` after pulling new code).
+Prefer a terminal? `powershell -NoProfile -ExecutionPolicy Bypass -File .\Start-FreeExtend.ps1` does the same; Ctrl+C stops it.
 
 ## Good to know
 
 - Needs a GPU with a **hardware H.264 encoder** (NVIDIA, AMD or Intel). No CPU-only mode.
 - Tested only on an RTX 3050 laptop and a Galaxy Tab S10 FE: other hardware should work but is unverified.
-- Laptop with two GPUs? Click **Set** next to the GPU row (or run `FreeExtend.Host.exe setup-gpu`).
+- Laptop with two GPUs? The virtual monitor goes on the card that drives the main screen, which also works on battery. Setup takes care of the rest.
+- **90 fps** on an AMD or Intel card uses a 1920x1200 picture (at 2304x1440 the integrated encoder cannot keep up); NVIDIA keeps the full size.
 - Remove everything: window > **Settings > Uninstall everything**.
 
 More (troubleshooting, dual-GPU, security, development): [`docs/details.md`](docs/details.md). License: MIT.

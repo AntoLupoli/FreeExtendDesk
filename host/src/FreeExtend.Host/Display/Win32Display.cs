@@ -15,6 +15,11 @@ internal static class Win32Display
     public const int CDS_UPDATEREGISTRY = 0x1;
     public const int CDS_NORESET = 0x10000000;
     public const int DISP_CHANGE_SUCCESSFUL = 0;
+    public const uint SDC_TOPOLOGY_EXTEND = 0x4;
+    public const uint SDC_APPLY = 0x80;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    public static extern int SetDisplayConfig(uint pathCount, IntPtr paths, uint modeCount, IntPtr modes, uint flags);
     public const int ENUM_CURRENT_SETTINGS = -1;
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

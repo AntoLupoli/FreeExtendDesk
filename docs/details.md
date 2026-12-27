@@ -20,15 +20,29 @@ Tap **Build number** seven times to enable Developer options (the menu varies by
 
 `Start-FreeExtend.ps1` builds the program, installs the app on the tablet if needed, opens it and streams. Options: `-Seconds N` (stops by itself), `-Csv file` (latency time series),
 `-KeepDisplay` (leave the monitor in the desktop), `-InstallApp` (rebuild and reinstall the app), `-Yes` (accept the questions).
-The refresh rate is capped at 60 Hz; the tablet offers up to 90: `FreeExtend.Host.exe stream --fps 90`.
-If the tablet stays disconnected for 15 seconds the monitor is detached from the desktop and attached again at the next connection.
 
+## Frame rate
+
+The window offers 30, 60 (default) and 90 fps; on the command line: `FreeExtend.Host.exe stream --fps 90`. The driver has no 30 Hz mode, so at 30 fps the
+monitor stays at 60 Hz and half of the frames are sent. Above 60 fps an AMD or Intel card uses 1920x1200 instead of the tablet's full size.
+
+Measured on battery, AMD Radeon integrated card, Galaxy Tab S10 FE, moving test page, 35 s each:
+
+| Setting | Picture | Frames per second | Latency p50 / p95 |
+|---|---|---|---|
+| 30 | 2304x1440 | 30 | 37 / 44 ms |
+| 60 | 2304x1440 | 60 | 32 / 42 ms |
+| 90 | 1920x1200 | 88-89 | 28 / 39 ms |
+
+90 fps with an NVIDIA card (2304x1440) was not measured again after these changes.
+
+If the tablet stays disconnected for 15 seconds the monitor is detached from the desktop and attached again at the next connection.
 ## Compatibility
 
 | What | Status |
 |---|---|
-| NVIDIA with NVENC | **Tested** (RTX 3050 Laptop): recommended, about 4-12 ms of encoding |
-| AMD with H.264 encoder | Supported by the code; tested only on an integrated APU: it works but with about 30 ms of fixed encoding delay |
+| NVIDIA with NVENC | **Tested** (RTX 3050 Laptop): about 4-12 ms of encoding on mains power; on a hybrid laptop on battery see below |
+| AMD with H.264 encoder | **Tested** on an integrated Radeon: about 11 ms of encoding, 60 fps at 2304x1440 on battery |
 | Intel (Quick Sync) | Supported by the code, **never tested** |
 | **CPU only / no card with a hardware encoder** | **Does not work** (no software fallback). The window says so |
 | Android 13+ tablets | Any tablet or phone with a hardware H.264 decoder; **tested only** on a Galaxy Tab S10 FE |
@@ -39,16 +53,21 @@ Driver options (`-Gpu`, `-ExtraModes`, `-ConfigOnly`) are in [`../tools/virtual-
 
 ## Laptops with two graphics cards
 
-The virtual monitor and the encoding must be on the **same card**. On a laptop with NVIDIA + an integrated card, Windows only activates the NVIDIA encoder
-if it runs the program on the NVIDIA card: you need "High performance" for `FreeExtend.Host.exe` (Settings > System > Display > Graphics). The window offers it with
-the **Set** button and `Start-FreeExtend.ps1` offers it too; by hand: `FreeExtend.Host.exe setup-gpu` (undo with `setup-gpu --remove`; status: `gpu-status`). The preference is bound to the **exact path**
-of the executable: redo it if you move the folder. If it is missing, the program says so (`ERROR: No usable hardware H.264 encoder...`) and stops.
+The virtual monitor and the encoding must be on the **same card**, and by default that is the card driving the main screen (on most laptops the integrated one).
+With the monitor on the other card Windows copies every frame between the two; on battery the NVIDIA card is power limited and the tablet got 4-5 frames per second.
+`install.ps1 -Gpu "name"` chooses another card.
+
+The Windows "High performance" preference for `FreeExtend.Host.exe` (Settings > System > Display > Graphics) must match that card: **set** when the monitor is on
+NVIDIA (otherwise the NVIDIA encoder does not start), **off** otherwise (otherwise the screen capture delivers no frames and the tablet stays black).
+`Setup.cmd` does it; the window shows **Set** or **Remove**; by hand: `FreeExtend.Host.exe setup-gpu` (status: `gpu-status`). The preference is bound to the
+**exact path** of the executable: redo it if you move the folder.
 Always start the window, `Start-FreeExtend.ps1` or the `.exe`, not `dotnet FreeExtend.Host.dll`.
 
 ## Troubleshooting
 
 - "The tablet has not authorized this PC": on the tablet, accept "Allow USB debugging".
-- Black screen on the tablet with the app open: stop and start again; the app reconnects by itself.
+- Black screen on the tablet with the app open: stop and start again; the app reconnects by itself. If it stays black, restart the PC (a pending Windows update
+  can stop screen capture) and run `Setup.cmd` again (it aligns the graphics card settings).
 - Virtual monitor left in the desktop after an abrupt stop: it is detached at the next start; by hand: `FreeExtend.Host.exe display-test detach`, or
   Settings > Display > "Disconnect this display".
 - Check the virtual monitor: `powershell -NoProfile -File .\tools\virtual-display\check.ps1`.

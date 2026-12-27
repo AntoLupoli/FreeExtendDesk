@@ -37,5 +37,22 @@ public static class DriverModes
     public static IReadOnlyList<DisplayMode> ReadInstalled() =>
         File.Exists(InstalledSettingsPath) ? Parse(File.ReadAllText(InstalledSettingsPath)) : Array.Empty<DisplayMode>();
 
+    /// <summary>The graphics card that hosts the virtual monitor, or null if the XML does not say.</summary>
+    public static string? ParseGpu(string xml)
+    {
+        try
+        {
+            string? name = XDocument.Parse(xml).Descendants("gpu").Elements("friendlyname").FirstOrDefault()?.Value.Trim();
+            return string.IsNullOrEmpty(name) ? null : name;
+        }
+        catch (XmlException) { return null; }
+    }
+
+    public static string? ReadInstalledGpu()
+    {
+        try { return File.Exists(InstalledSettingsPath) ? ParseGpu(File.ReadAllText(InstalledSettingsPath)) : null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
     private static int ParseInt(string? s) => int.TryParse(s?.Trim(), out int v) ? v : 0;
 }

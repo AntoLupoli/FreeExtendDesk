@@ -36,7 +36,7 @@ Options:
 
 | Option | Effect |
 |--------|--------|
-| `-Gpu "card name"` | Card that hosts the virtual monitor. It must be **the same one that encodes the video**. If you do not give one: the only card, or the NVIDIA one if there are several, or it asks you. The name is the one in Device Manager > Display adapters. |
+| `-Gpu "card name"` | Card that hosts the virtual monitor. It must be **the same one that encodes the video**. If you do not give one: the card that drives the main screen. The name is the one in Device Manager > Display adapters. |
 | `-ExtraModes 1920x1080,2560x1440` | Extra resolutions for your tablet. By default the driver offers three, all 16:10 (2304x1440, 1920x1200, 2560x1600): a tablet with another aspect ratio would find "no suitable mode". The tablet reports its resolution and the program picks the mode with the same aspect ratio. |
 | `-ConfigOnly [-OutFile file.xml]` | Only writes the configuration, without installing (no administrator needed). |
 

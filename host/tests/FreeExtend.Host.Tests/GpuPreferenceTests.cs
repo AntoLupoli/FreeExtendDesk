@@ -36,6 +36,23 @@ public class GpuPreferenceTests : IDisposable
         Assert.False(new GpuPreference(_key).IsHighPerformance(@"C:\A\x.exe"));
     }
 
+    [Theory]
+    [InlineData("NVIDIA GeForce RTX 3050 Laptop GPU", true)]
+    [InlineData("AMD Radeon(TM) Graphics", false)]        // high performance would move the program to NVIDIA: no frames at all
+    [InlineData("Intel(R) UHD Graphics", false)]
+    [InlineData(null, true)]                              // unknown: keep asking, as before
+    public void Needed_only_when_the_virtual_monitor_is_on_nvidia(string? virtualGpu, bool needed) =>
+        Assert.Equal(needed, GpuPreference.IsNeededFor(virtualGpu));
+
+    [Fact]
+    public void Virtual_gpu_is_read_from_the_driver_settings()
+    {
+        Assert.Equal("AMD Radeon(TM) Graphics",
+            DriverModes.ParseGpu("<vdd_settings><gpu><friendlyname> AMD Radeon(TM) Graphics </friendlyname></gpu></vdd_settings>"));
+        Assert.Null(DriverModes.ParseGpu("<vdd_settings/>"));
+        Assert.Null(DriverModes.ParseGpu("not xml"));
+    }
+
     [Fact]
     public void Remove_deletes_only_that_entry()
     {

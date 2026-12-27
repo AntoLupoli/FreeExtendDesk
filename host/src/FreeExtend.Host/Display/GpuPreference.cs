@@ -16,6 +16,13 @@ public sealed class GpuPreference
 
     public GpuPreference(string keyPath = DefaultKeyPath) => _keyPath = keyPath;
 
+    /// <summary>
+    /// "High performance" moves the program to the NVIDIA card: needed only when the virtual monitor is there. With the monitor on another
+    /// card it makes screen capture deliver no frames at all. Unknown card: treated as needed (the previous behaviour).
+    /// </summary>
+    public static bool IsNeededFor(string? virtualGpu) =>
+        virtualGpu == null || virtualGpu.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase);
+
     public bool IsHighPerformance(string exePath)
     {
         using var key = Registry.CurrentUser.OpenSubKey(_keyPath);

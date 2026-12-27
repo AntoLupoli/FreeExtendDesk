@@ -8,13 +8,18 @@ namespace FreeExtend.Host;
 /// </summary>
 internal static class SetupGpu
 {
-    /// <summary>Codice 0 se per questo eseguibile e gia impostato "Prestazioni elevate", 1 altrimenti (lo usa Start-FreeExtend.ps1).</summary>
+    /// <summary>
+    /// Exit code 0 if the preference of this executable matches what the virtual monitor's card needs, 1 otherwise (used by
+    /// Start-FreeExtend.ps1 and Setup.ps1, which then run <c>setup-gpu</c>).
+    /// </summary>
     public static int Status()
     {
         string? exe = Environment.ProcessPath;
         bool set = exe != null && new GpuPreference().IsHighPerformance(exe);
+        bool needed = GpuPreference.IsNeededFor(DriverModes.ReadInstalledGpu());
         Console.WriteLine(set ? $"High performance: set for {exe}" : $"High performance: NOT set for {exe}");
-        return set ? 0 : 1;
+        Console.WriteLine($"Needed for the virtual monitor's graphics card: {(needed ? "yes" : "no")}");
+        return set == needed ? 0 : 1;
     }
 
     public static int Run(bool remove = false)
@@ -30,6 +35,13 @@ internal static class SetupGpu
         {
             pref.Remove(exe);
             Console.WriteLine($"Graphics preference removed for: {exe}");
+            return 0;
+        }
+        string? gpu = DriverModes.ReadInstalledGpu();
+        if (!GpuPreference.IsNeededFor(gpu))
+        {
+            pref.Remove(exe);
+            Console.WriteLine($"Not needed: the virtual monitor is on '{gpu}'. Made sure no preference is set for: {exe}");
             return 0;
         }
         bool was = pref.IsHighPerformance(exe);

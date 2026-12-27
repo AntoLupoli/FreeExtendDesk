@@ -69,7 +69,10 @@ internal sealed class SystemProbe
         bool preference = false;
         if (hostExists) { try { preference = new GpuPreference().IsHighPerformance(_paths.HostExe); } catch (Exception) { } }
 
-        return new SystemSnapshot(driver, hostExists, tablet.State, tablet.Model, tablet.AppInstalled, gpus, encoder, preference);
+        bool needed = GpuPreference.IsNeededFor(DriverModes.ReadInstalledGpu());
+
+        return new SystemSnapshot(driver, hostExists, tablet.State, tablet.Model, tablet.AppInstalled, gpus, encoder, preference,
+            needed, PendingRestart.Check());
     });
 
     /// <summary>Runs the host exe hidden and returns its exit code, or null if it could not run or did not finish in time.</summary>
